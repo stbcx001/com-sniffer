@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>串口桥接捕获工具</title>
+<style>
+  :root {
+    --bg: #0f1419;
+    --panel: #1a2129;
+    --panel2: #222c36;
+    --border: #313d49;
+    --text: #d7e0ea;
+    --muted: #8b9bad;
+    --accent: #3b9dff;
+    --accent2: #28c78a;
+    --tx: #ff6b6b;
+    --rx: #4dd0e1;
+    --danger: #ff5470;
+    --shadow: 0 4px 16px rgba(0,0,0,.35);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text); font-size: 14px;
+    height: 100vh; overflow: hidden;
+  }
+  .topbar {
+    height: 56px; background: var(--panel); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; padding: 0 20px; gap: 14px;
+  }
+  .topbar .logo {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    display: flex; align-items: center; justify-content: center; font-weight: 700; color: #fff;
+  }
+  .topbar h1 { font-size: 16px; font-weight: 600; }
+  .topbar .ver { color: var(--muted); font-size: 12px; }
+  .topbar .spacer { flex: 1; }
+  .conn-dot { width: 9px; height: 9px; border-radius: 50%; background: #555; display: inline-block; margin-right: 6px; }
+  .conn-dot.on { background: var(--accent2); box-shadow: 0 0 8px var(--accent2); }
+  .conn-dot.off { background: var(--danger); }
+
+  .layout { display: flex; height: calc(100vh - 56px); }
+  .sidebar {
+    width: 340px; min-width: 340px; background: var(--panel);
+    border-right: 1px solid var(--border); overflow-y: auto; padding: 18px;
+  }
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+  .card { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 14px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
+  .card h2 .badge { font-size: 10px; background: var(--accent); color: #fff; padding: 1px 7px; border-radius: 10px; text-transform: none; letter-spacing: 0; }
+
+  .flow { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); margin-bottom: 12px; flex-wrap: wrap; }
+  .flow .node { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; color: var(--text); font-weight: 600; }
+  .flow .arrow { color: var(--accent); }
+
+  label.field { display: block; margin-bottom: 10px; }
+  label.field span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  input, select {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 8px 10px; font-size: 13px; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--accent); }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+
+  .btn {
+    border: none; border-radius: 6px; padding: 9px 12px; font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: .15s; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover:not(:disabled) { background: #2b8ae8; }
+  .btn-success { background: var(--accent2); color: #04241a; }
+  .btn-success:hover:not(:disabled) { background: #22b07a; }
+  .btn-danger { background: var(--danger); color: #fff; }
+  .btn-danger:hover:not(:disabled) { background: #e0435e; }
+  .btn-ghost { background: var(--panel); color: var(--text); border: 1px solid var(--border); }
+  .btn-ghost:hover:not(:disabled) { border-color: var(--accent); }
+  .btn-block { width: 100%; }
+  .btn-sm { padding: 6px 9px; font-size: 12px; }
+
+  .toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 6px 0 12px; cursor: pointer; }
+  .toggle input { width: auto; }
+
+  .mode-switch { display: flex; gap: 0; margin-bottom: 14px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 3px; }
+  .mode-switch input { display: none; }
+  .mode-switch label { flex: 1; text-align: center; padding: 7px 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); border-radius: 6px; cursor: pointer; transition: .15s; }
+  .mode-switch input:checked + label { background: var(--accent); color: #fff; }
+
+  .toolbar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .toolbar .title { font-weight: 600; margin-right: 6px; }
+  .toolbar .spacer { flex: 1; }
+  .filter-chip { padding: 4px 10px; border-radius: 14px; font-size: 12px; cursor: pointer; border: 1px solid var(--border); background: var(--panel2); color: var(--muted); }
+  .filter-chip.active { border-color: var(--accent); color: var(--accent); }
+
+  .data-wrap { flex: 1; overflow: auto; background: var(--bg); position: relative; }
+  table { width: 100%; border-collapse: collapse; font-family: Consolas, "Courier New", monospace; font-size: 12.5px; }
+  thead th { position: sticky; top: 0; background: var(--panel2); padding: 9px 12px; text-align: left; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--border); z-index: 1; }
+  tbody td { padding: 6px 12px; border-bottom: 1px solid #1c242c; white-space: nowrap; }
+  tbody tr:hover { background: rgba(59,157,255,.06); }
+  td.time { color: var(--muted); }
+  td.dir { font-weight: 700; }
+  td.dir.tx { color: var(--tx); }
+  td.dir.rx { color: var(--rx); }
+  td.hex { color: #c8d6e5; }
+  td.ascii { color: #9fb3c8; }
+  .empty { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--muted); flex-direction: column; gap: 10px; }
+  .empty .big { font-size: 42px; opacity: .3; }
+
+  .statusbar { height: 40px; background: var(--panel); border-top: 1px solid var(--border); display: flex; align-items: center; padding: 0 16px; gap: 22px; font-size: 12px; color: var(--muted); }
+  .statusbar .stat b { color: var(--text); font-family: Consolas, monospace; }
+  .statusbar .stat.tx b { color: var(--tx); }
+  .statusbar .stat.rx b { color: var(--rx); }
+  .statusbar .spacer { flex: 1; }
+
+  .toast { position: fixed; top: 70px; right: 20px; background: var(--panel2); border: 1px solid var(--accent); border-radius: 8px; padding: 12px 16px; box-shadow: var(--shadow); z-index: 100; transform: translateX(400px); transition: .3s; max-width: 360px; }
+  .toast.show { transform: translateX(0); }
+  .toast.err { border-color: var(--danger); }
+  .hint { font-size: 11px; color: var(--muted); line-height: 1.5; margin-top: 8px; }
+  .logbox { font-family: Consolas, monospace; font-size: 11px; color: var(--muted); max-height: 90px; overflow: auto; background: var(--bg); border-radius: 6px; padding: 8px; margin-top: 8px; }
+  .logbox div { margin-bottom: 2px; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: #3a4754; border-radius: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="logo">S</div>
+  <h1>串口桥接捕获工具</h1>
+  <span class="ver">v2.1</span>
+  <div class="spacer"></div>
+  <span id="wsDot" class="conn-dot off"></span>
+  <span id="wsText" style="font-size:12px;color:var(--muted)">连接中...</span>
+</div>
+
+<div class="layout">
+  <!-- 左侧配置栏 -->
+  <aside class="sidebar">
+    <div class="card">
+      <h2>连接拓扑 <span class="badge" id="runBadge">未运行</span></h2>
+      <div class="flow" id="flowBox"></div>
+      <div class="hint" id="flowHint"></div>
+    </div>
+
+    <div class="card">
+      <h2>桥接配置</h2>
+      <div class="mode-switch">
+        <input type="radio" name="mode" id="modeCom" value="com" checked><label for="modeCom">COM ⇄ COM</label>
+        <input type="radio" name="mode" id="modeTcp" value="tcp"><label for="modeTcp">COM ⇄ TCP</label>
+      </div>
+      <label class="field"><span>工具连接的虚拟端（Up）</span><input id="up" value="COM5"></label>
+      <div id="downField">
+        <label class="field"><span>连接设备的真实串口（Down）</span><input id="down" value="COM3"></label>
+      </div>
+      <div id="tcpField" style="display:none">
+        <div class="row">
+          <label class="field"><span>终端 IP</span><input id="tcpIp" value="127.0.0.1" placeholder="如 192.168.1.100"></label>
+          <label class="field"><span>端口</span><input id="tcpPort" type="number" value="4001" min="1" max="65535"></label>
+        </div>
+        <div class="hint">本机作为 TCP 客户端主动连接终端 IP:端口。</div>
+      </div>
+      <div class="row">
+        <label class="field"><span>波特率</span>
+          <select id="baud">
+            <option>1200</option><option>2400</option><option>4800</option>
+            <option>9600</option><option>19200</option><option>38400</option>
+            <option>57600</option><option>115200</option>
+          </select>
+        </label>
+        <label class="field"><span>数据位</span>
+          <select id="dataBits"><option>5</option><option>6</option><option>7</option><option selected>8</option></select>
+        </label>
+      </div>
+      <div class="row">
+        <label class="field"><span>停止位</span>
+          <select id="stopBits"><option selected>1</option><option>1.5</option><option>2</option></select>
+        </label>
+        <label class="field"><span>校验位</span>
+          <select id="parity">
+            <option value="N" selected>无 (N)</option><option value="E">偶 (E)</option>
+            <option value="O">奇 (O)</option><option value="M">Mark</option><option value="S">Space</option>
+          </select>
+        </label>
+      </div>
+      <label class="field"><span>数据聚合时间 (ms)</span><input id="chunk" type="number" value="50" min="1"></label>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button class="btn btn-success" id="btnStart" style="flex:2">▶ 启动桥接</button>
+        <button class="btn btn-danger" id="btnStop" style="flex:1" disabled>■ 停止</button>
+      </div>
+      <button class="btn btn-ghost btn-block btn-sm" id="btnPorts" style="margin-top:8px">检测可用串口</button>
+      <div class="logbox" id="syslog"></div>
+    </div>
+  </aside>
+
+  <!-- 主数据区 -->
+  <main class="main">
+    <div class="toolbar">
+      <span class="title">实时捕获</span>
+      <span class="filter-chip active" data-filter="all">全部</span>
+      <span class="filter-chip" data-filter="TX" style="color:var(--tx)">仅 TX</span>
+      <span class="filter-chip" data-filter="RX" style="color:var(--rx)">仅 RX</span>
+      <div class="spacer"></div>
+      <label class="toggle" style="margin:0"><input type="checkbox" id="autoscroll" checked> 自动滚动</label>
+      <button class="btn btn-ghost btn-sm" id="btnClear">清空</button>
+      <button class="btn btn-ghost btn-sm" id="btnExport">导出日志</button>
+    </div>
+    <div class="data-wrap" id="dataWrap">
+      <div class="empty" id="emptyState">
+        <div class="big">⇄</div>
+        <div>尚未开始捕获</div>
+        <div style="font-size:12px">配置左侧串口参数后点击「启动桥接」</div>
+      </div>
+      <table id="dataTable" style="display:none">
+        <thead><tr><th style="width:190px">时间</th><th style="width:120px">方向</th><th>HEX 数据</th><th style="width:220px">ASCII</th><th style="width:60px">字节</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+    <div class="statusbar">
+      <span class="stat tx">TX <b id="stTx">0 帧 / 0 B</b></span>
+      <span class="stat rx">RX <b id="stRx">0 帧 / 0 B</b></span>
+      <span class="stat">错误 <b id="stErr">0</b></span>
+      <span class="spacer"></span>
+      <span id="stRun" style="color:var(--muted)">● 未运行</span>
+    </div>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let ws = null;
+let frames = [];
+let filter = 'all';
+let maxRows = 3000;
+
+function log(msg) {
+  const box = $('syslog');
+  const d = document.createElement('div');
+  d.textContent = new Date().toLocaleTimeString() + ' ' + msg;
+  box.appendChild(d);
+  box.scrollTop = box.scrollHeight;
+}
+function toast(msg, err) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (err ? ' err' : '');
+  clearTimeout(t._t);
+  t._t = setTimeout(() => t.className = 'toast', 3000);
+}
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || '请求失败');
+  return j.data;
+}
+
+function connectWS() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(proto + '://' + location.host + '/ws');
+  ws.onopen = () => { $('wsDot').className = 'conn-dot on'; $('wsText').textContent = '已连接'; };
+  ws.onclose = () => { $('wsDot').className = 'conn-dot off'; $('wsText').textContent = '断开重连中'; setTimeout(connectWS, 1500); };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'frame') addFrame(m.data);
+    else if (m.type === 'status') setRunning(m.data);
+    else if (m.type === 'stats') setStats(m.data);
+    else if (m.type === 'log') log(m.data);
+    else if (m.type === 'error') { log('错误: ' + m.data); toast(m.data, true); }
+    else if (m.type === 'toast') toast(m.data);
+  };
+}
+
+function setRunning(on) {
+  $('btnStart').disabled = on;
+  $('btnStop').disabled = !on;
+  $('runBadge').textContent = on ? '运行中' : '未运行';
+  $('runBadge').style.background = on ? 'var(--accent2)' : 'var(--accent)';
+  $('stRun').textContent = on ? '● 运行中' : '● 未运行';
+  $('stRun').style.color = on ? 'var(--accent2)' : 'var(--muted)';
+}
+function setStats(s) {
+  $('stTx').textContent = s.txPkts + ' 帧 / ' + s.txByte + ' B';
+  $('stRx').textContent = s.rxPkts + ' 帧 / ' + s.rxByte + ' B';
+  $('stErr').textContent = s.errors;
+}
+
+function addFrame(f) {
+  frames.push(f);
+  if (frames.length > maxRows) frames = frames.slice(-maxRows);
+  renderFrame(f);
+}
+function renderFrame(f) {
+  $('emptyState').style.display = 'none';
+  $('dataTable').style.display = 'table';
+  if (filter !== 'all' && f.dir !== filter) return;
+  const tb = $('tbody');
+  const tr = document.createElement('tr');
+  tr.dataset.dir = f.dir;
+  const isTx = f.dir === 'TX';
+  tr.innerHTML = '<td class="time">' + esc(f.time) + '</td>' +
+    '<td class="dir ' + (isTx ? 'tx' : 'rx') + '">' + esc(f.dir) + ' ' + esc(f.desc) + '</td>' +
+    '<td class="hex">' + esc(f.hex) + '</td>' +
+    '<td class="ascii">' + esc(f.ascii) + '</td>' +
+    '<td>' + f.bytes + '</td>';
+  tb.appendChild(tr);
+  while (tb.rows.length > maxRows) tb.deleteRow(0);
+  if ($('autoscroll').checked) {
+    const w = $('dataWrap');
+    w.scrollTop = w.scrollHeight;
+  }
+}
+function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+function rerender() {
+  const tb = $('tbody');
+  tb.innerHTML = '';
+  frames.forEach(f => {
+    if (filter !== 'all' && f.dir !== filter) return;
+    const tr = document.createElement('tr');
+    const isTx = f.dir === 'TX';
+    tr.innerHTML = '<td class="time">' + esc(f.time) + '</td>' +
+      '<td class="dir ' + (isTx ? 'tx' : 'rx') + '">' + esc(f.dir) + ' ' + esc(f.desc) + '</td>' +
+      '<td class="hex">' + esc(f.hex) + '</td>' +
+      '<td class="ascii">' + esc(f.ascii) + '</td>' +
+      '<td>' + f.bytes + '</td>';
+    tb.appendChild(tr);
+  });
+}
+
+// 当前模式：com / tcp
+function curMode() { return $('modeTcp').checked ? 'tcp' : 'com'; }
+
+// 根据模式切换表单字段与拓扑图
+function applyMode() {
+  const tcp = curMode() === 'tcp';
+  $('downField').style.display = tcp ? 'none' : '';
+  $('tcpField').style.display = tcp ? '' : 'none';
+  updateFlow();
+}
+
+function node(t) { return '<span class="node">' + esc(t) + '</span>'; }
+function arrow(t) { return '<span class="arrow">' + (t || '→') + '</span>'; }
+
+function updateFlow() {
+  const tcp = curMode() === 'tcp';
+  const up = $('up').value.trim() || 'COM5';
+  if (tcp) {
+    const ip = $('tcpIp').value.trim() || 'IP';
+    const port = $('tcpPort').value.trim() || '端口';
+    $('flowBox').innerHTML = [node('你的软件'), arrow('⇄'), node(up), arrow(), node('本工具'), arrow(), node('TCP ' + ip + ':' + port), arrow(), node('终端')].join('');
+    $('flowHint').innerHTML = '本机作为 <b>TCP 客户端</b> 主动连接终端 <b>' + esc(ip) + ':' + esc(port) + '</b>，你的软件连接上联虚拟串口 <b>' + esc(up) + '</b>，在中间捕获双向数据。';
+  } else {
+    const down = $('down').value.trim() || 'COM3';
+    $('flowBox').innerHTML = [node('你的软件'), arrow('⇄'), node(up), arrow(), node('本工具'), arrow(), node(down), arrow(), node('设备')].join('');
+    $('flowHint').innerHTML = '虚拟串口对请自行用 com0com 配置好。本工具连接虚拟端 <b>' + esc(up) + '</b> 与真实设备 <b>' + esc(down) + '</b>，在中间捕获双向数据；你的软件连接虚拟对的另一端。';
+  }
+}
+
+// 事件绑定
+$('modeCom').onchange = applyMode;
+$('modeTcp').onchange = applyMode;
+$('up').oninput = updateFlow;
+$('down').oninput = updateFlow;
+$('tcpIp').oninput = updateFlow;
+$('tcpPort').oninput = updateFlow;
+
+$('btnStart').onclick = async () => {
+  const mode = curMode();
+  const cfg = {
+    Mode: mode, UpPort: $('up').value.trim(),
+    DownPort: mode === 'com' ? $('down').value.trim() : '',
+    TCPIP: mode === 'tcp' ? $('tcpIp').value.trim() : '',
+    TCPPort: mode === 'tcp' ? (parseInt($('tcpPort').value) || 0) : 0,
+    Baud: parseInt($('baud').value), DataBits: parseInt($('dataBits').value),
+    StopBits: $('stopBits').value, Parity: $('parity').value,
+    ChunkMs: parseInt($('chunk').value) || 50
+  };
+  try {
+    await api('/api/bridge/start', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(cfg)});
+    toast('桥接已启动');
+    updateFlow();
+  } catch(e) { toast(e.message, true); }
+};
+$('btnStop').onclick = async () => {
+  try { await api('/api/bridge/stop', {method:'POST'}); toast('桥接已停止'); }
+  catch(e) { toast(e.message, true); }
+};
+$('btnPorts').onclick = async () => {
+  try {
+    const ports = await api('/api/ports');
+    log('可用串口: ' + (ports.length ? ports.join(', ') : '无'));
+    toast(ports.length ? ('检测到 ' + ports.length + ' 个串口') : '未检测到串口', false);
+  } catch(e) { toast(e.message, true); }
+};
+$('btnClear').onclick = () => { frames = []; $('tbody').innerHTML = ''; };
+$('btnExport').onclick = () => {
+  const lines = frames.map(f => f.time + '  [' + f.dir + ' ' + f.desc + ']  ' + f.hex + '  |  ' + f.ascii);
+  const blob = new Blob([lines.join('\n')], {type:'text/plain;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'capture_' + new Date().toISOString().replace(/[:.]/g,'-').slice(0,19) + '.log';
+  a.click();
+};
+document.querySelectorAll('.filter-chip').forEach(chip => {
+  chip.onclick = () => {
+    document.querySelectorAll('.filter-chip').forEach(c => c.classList.remove('active'));
+    chip.classList.add('active');
+    filter = chip.dataset.filter;
+    rerender();
+  };
+});
+
+// 初始化
+connectWS();
+$('baud').value = '9600';
+applyMode();
+</script>
+</body>
+</html>
