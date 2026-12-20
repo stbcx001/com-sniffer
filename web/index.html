@@ -55,6 +55,9 @@
   .flow { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); margin-bottom: 12px; flex-wrap: wrap; }
   .flow .node { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; color: var(--text); font-weight: 600; }
   .flow .arrow { color: var(--accent); }
+  .flow .vpair { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; border: 1px dashed var(--accent); border-radius: 8px; padding: 3px 6px; }
+  .flow .vpair-cap { font-size: 9px; color: var(--accent); letter-spacing: .3px; }
+  .flow .vpair-row { display: inline-flex; align-items: center; gap: 6px; }
 
   label.field { display: block; margin-bottom: 10px; }
   label.field span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
@@ -152,9 +155,15 @@
         <input type="radio" name="mode" id="modeCom" value="com" checked><label for="modeCom">COM ⇄ COM</label>
         <input type="radio" name="mode" id="modeTcp" value="tcp"><label for="modeTcp">COM ⇄ TCP</label>
       </div>
-      <label class="field"><span>工具连接的虚拟端（Up）</span><input id="up" value="COM5"></label>
+      <label class="field"><span>工具连接的虚拟端（Up）</span>
+        <select id="up"></select>
+        <input id="upCustom" class="port-custom" style="display:none;margin-top:4px" placeholder="手动输入，如 COM5">
+      </label>
       <div id="downField">
-        <label class="field"><span>连接设备的真实串口（Down）</span><input id="down" value="COM3"></label>
+        <label class="field"><span>连接设备的真实串口（Down）</span>
+          <select id="down"></select>
+          <input id="downCustom" class="port-custom" style="display:none;margin-top:4px" placeholder="手动输入，如 COM3">
+        </label>
       </div>
       <div id="tcpField" style="display:none">
         <div class="row">
@@ -345,35 +354,75 @@ function applyMode() {
 
 function node(t) { return '<span class="node">' + esc(t) + '</span>'; }
 function arrow(t) { return '<span class="arrow">' + (t || '→') + '</span>'; }
+// 虚拟串口对：两端并用虚线框圈起来，直观表达 com0com 的一对端口
+function vpair(a, b) {
+  return '<span class="vpair"><span class="vpair-cap">com0com 虚拟串口对</span>' +
+         '<span class="vpair-row">' + node('虚拟口A ' + a) + arrow('⇄') + node('虚拟口B ' + b) + '</span></span>';
+}
+// 读取端口值：下拉选中"手动输入"时取文本框，否则取下拉值
+function portValue(id) {
+  const sel = $(id).value;
+  if (sel === '__custom__') return ($(id + 'Custom').value || '').trim();
+  return (sel || '').trim();
+}
+// 端口值的默认值（仅用于拓扑占位展示）
+function portUp() { return portValue('up') || 'COM5'; }
+function portDown() { return portValue('down') || 'COM3'; }
 
 function updateFlow() {
   const tcp = curMode() === 'tcp';
-  const up = $('up').value.trim() || 'COM5';
+  const up = portUp();
+  // 虚拟口A 是你的软件占用的另一端（工具不关心其具体号数），虚拟口B 就是 Up
+  const pair = vpair('（你的软件）', up);
   if (tcp) {
     const ip = $('tcpIp').value.trim() || 'IP';
     const port = $('tcpPort').value.trim() || '端口';
-    $('flowBox').innerHTML = [node('你的软件'), arrow('⇄'), node(up), arrow(), node('本工具'), arrow(), node('TCP ' + ip + ':' + port), arrow(), node('终端')].join('');
-    $('flowHint').innerHTML = '本机作为 <b>TCP 客户端</b> 主动连接终端 <b>' + esc(ip) + ':' + esc(port) + '</b>，你的软件连接上联虚拟串口 <b>' + esc(up) + '</b>，在中间捕获双向数据。';
+    $('flowBox').innerHTML = [node('你的软件'), arrow('⇄'), pair, arrow(), node('本工具'), arrow(), node('TCP ' + ip + ':' + port), arrow(), node('终端')].join('');
+    $('flowHint').innerHTML = '你的软件连虚拟口A，本工具连虚拟口B <b>' + esc(up) + '</b>（两者是 com0com 配好的一对虚拟串口）。本机作为 <b>TCP 客户端</b> 主动连终端 <b>' + esc(ip) + ':' + esc(port) + '</b>，在中间捕获双向数据。';
   } else {
-    const down = $('down').value.trim() || 'COM3';
-    $('flowBox').innerHTML = [node('你的软件'), arrow('⇄'), node(up), arrow(), node('本工具'), arrow(), node(down), arrow(), node('设备')].join('');
-    $('flowHint').innerHTML = '虚拟串口对请自行用 com0com 配置好。本工具连接虚拟端 <b>' + esc(up) + '</b> 与真实设备 <b>' + esc(down) + '</b>，在中间捕获双向数据；你的软件连接虚拟对的另一端。';
+    const down = portDown();
+    $('flowBox').innerHTML = [node('你的软件'), arrow('⇄'), pair, arrow(), node('本工具'), arrow(), node(down), arrow(), node('设备')].join('');
+    $('flowHint').innerHTML = '你的软件连虚拟口A，本工具连虚拟口B <b>' + esc(up) + '</b>（两者是 com0com 配好的一对虚拟串口），下联真实串口 <b>' + esc(down) + '</b> 接设备，在中间捕获双向数据。';
   }
 }
+
+// 从后端拉取串口列表，填充下拉（保留已有值；检测不到时仍可手动输入）
+async function loadPorts() {
+  let ports = [];
+  try { ports = await api('/api/ports') || []; } catch(e) { log('串口检测失败: ' + e.message); }
+  ['up', 'down'].forEach(id => {
+    const sel = $(id);
+    const prev = sel.value || (id === 'up' ? 'COM5' : 'COM3');
+    let html = '';
+    ports.forEach(p => { html += '<option value="' + esc(p) + '">' + esc(p) + '</option>'; });
+    if (!ports.some(p => p === prev)) html = '<option value="' + esc(prev) + '">' + esc(prev) + '</option>' + html;
+    html += '<option value="__custom__">手动输入…</option>';
+    sel.innerHTML = html;
+    sel.value = prev;
+    // 切换"手动输入"选项时显示对应文本框
+    sel.onchange = () => {
+      $(id + 'Custom').style.display = sel.value === '__custom__' ? '' : 'none';
+      updateFlow();
+    };
+  });
+  log('串口列表: ' + (ports.length ? ports.join(', ') : '未检测到串口，可手动输入'));
+}
+
+// 端口值统一入口（供启动配置使用）
+function readPort(id) { return portValue(id); }
 
 // 事件绑定
 $('modeCom').onchange = applyMode;
 $('modeTcp').onchange = applyMode;
-$('up').oninput = updateFlow;
-$('down').oninput = updateFlow;
+['upCustom', 'downCustom'].forEach(id => { $(id).oninput = updateFlow; });
 $('tcpIp').oninput = updateFlow;
 $('tcpPort').oninput = updateFlow;
 
 $('btnStart').onclick = async () => {
   const mode = curMode();
   const cfg = {
-    Mode: mode, UpPort: $('up').value.trim(),
-    DownPort: mode === 'com' ? $('down').value.trim() : '',
+    Mode: mode, UpPort: readPort('up'),
+    DownPort: mode === 'com' ? readPort('down') : '',
     TCPIP: mode === 'tcp' ? $('tcpIp').value.trim() : '',
     TCPPort: mode === 'tcp' ? (parseInt($('tcpPort').value) || 0) : 0,
     Baud: parseInt($('baud').value), DataBits: parseInt($('dataBits').value),
@@ -390,13 +439,7 @@ $('btnStop').onclick = async () => {
   try { await api('/api/bridge/stop', {method:'POST'}); toast('桥接已停止'); }
   catch(e) { toast(e.message, true); }
 };
-$('btnPorts').onclick = async () => {
-  try {
-    const ports = await api('/api/ports');
-    log('可用串口: ' + (ports.length ? ports.join(', ') : '无'));
-    toast(ports.length ? ('检测到 ' + ports.length + ' 个串口') : '未检测到串口', false);
-  } catch(e) { toast(e.message, true); }
-};
+$('btnPorts').onclick = async () => { await loadPorts(); toast('串口列表已刷新'); };
 $('btnClear').onclick = () => { frames = []; $('tbody').innerHTML = ''; };
 $('btnExport').onclick = () => {
   const lines = frames.map(f => f.time + '  [' + f.dir + ' ' + f.desc + ']  ' + f.hex + '  |  ' + f.ascii);
@@ -418,6 +461,7 @@ document.querySelectorAll('.filter-chip').forEach(chip => {
 // 初始化
 connectWS();
 $('baud').value = '9600';
+loadPorts().then(updateFlow);
 applyMode();
 </script>
 </body>
