@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -365,8 +366,35 @@ func formatFrameLine(f Frame) string {
 	return fmt.Sprintf("%s  [%s %s]  %s  |  %s", f.Time, f.Dir, f.Desc, f.Hex, f.ASCII)
 }
 
-// openLogFile 以追加模式打开日志文件
+// logDir 返回可执行文件同级的 log 目录（不存在则创建）
+func logDir() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(filepath.Dir(exe), "log")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// captureLogPath 生成 log/capture_日期时间.log 的完整路径
+func captureLogPath() (string, error) {
+	dir, err := logDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, fmt.Sprintf("capture_%s.log", time.Now().Format("20060102_150405"))), nil
+}
+
+// openLogFile 以追加模式打开日志文件（自动创建所在目录）
 func openLogFile(path string) (*os.File, error) {
+	if d := filepath.Dir(path); d != "" && d != "." {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			return nil, err
+		}
+	}
 	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 }
 

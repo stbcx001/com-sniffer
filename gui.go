@@ -7,10 +7,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"runtime"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -174,8 +179,6 @@ func RunGUI() error {
 	addr := "127.0.0.1:18765"
 	url := "http://" + addr + "/"
 	fmt.Printf("串口桥接捕获工具 GUI 已启动: %s\n", url)
-	fmt.Println("已尝试打开默认浏览器。若未自动打开，请手动复制上面地址到浏览器。")
-	fmt.Println("按 Ctrl+C 关闭服务。")
 
 	// 定时推送统计
 	go func() {
@@ -188,15 +191,92 @@ func RunGUI() error {
 		}
 	}()
 
-	// 自动打开浏览器
-	go openBrowser(url)
+	// 监听端口（先绑定，确保浏览器打开时服务已就绪）
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("端口 %s 已被占用（程序是否已在运行？）: %w", addr, err)
+	}
+	srv := &http.Server{Handler: mux}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
 
-	return http.ListenAndServe(addr, mux)
+	// 以 Chromium 内核浏览器的应用窗口模式打开（无地址栏，独立窗口）
+	proc, err := openAppWindow(url)
+	if err != nil {
+		// 找不到浏览器时回退到系统默认浏览器，并保持服务运行直到 Ctrl+C
+		fmt.Fprintf(os.Stderr, "应用窗口启动失败: %v；改用默认浏览器\n", err)
+		openBrowser(url)
+		waitInterrupt()
+		app.sniffer.Stop()
+		srv.Close()
+		return nil
+	}
+
+	// 等待应用窗口关闭，随即停止桥接与后台服务（退出进程）
+	proc.Wait()
+	app.sniffer.Stop()
+	srv.Close()
+	return nil
+}
+
+// waitInterrupt 等待 Ctrl+C / SIGTERM
+func waitInterrupt() {
+	sigch := make(chan os.Signal, 1)
+	signal.Notify(sigch, os.Interrupt, syscall.SIGTERM)
+	<-sigch
+}
+
+// openAppWindow 用本机 Chromium 内核浏览器（Chrome 优先、Edge 次之）以 --app 模式打开独立窗口
+func openAppWindow(url string) (*os.Process, error) {
+	binary := findChromium()
+	if binary == "" {
+		return nil, fmt.Errorf("未找到 Chrome 或 Edge 浏览器")
+	}
+	// 独立的用户数据目录，避免与已打开的浏览器实例合并；窗口关闭后进程随之退出
+	profile := filepath.Join(os.TempDir(), "comsniffer-webview-profile")
+	// Chrome/Edge 会把 --app 窗口尺寸记在 profile 里，导致下次启动时 --window-size 被缓存值覆盖。
+	// 每次启动前清掉，保证下面的窗口尺寸生效（app 模式无需保留历史状态）。
+	_ = os.RemoveAll(profile)
+	args := []string{
+		"--app=" + url,
+		"--user-data-dir=" + profile,
+		"--window-size=1320,960",
+		"--window-position=60,40",
+		"--no-first-run",
+		"--no-default-browser-check",
+		"--disable-extensions",
+		"--disable-background-networking",
+	}
+	cmd := exec.Command(binary, args...)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return cmd.Process, nil
+}
+
+// findChromium 查找本机 Chromium 内核浏览器可执行文件
+func findChromium() string {
+	candidates := []string{
+		`C:\Program Files\Google\Chrome\Application\chrome.exe`,
+		`C:\Program Files (x86)\Google\Chrome\Application\chrome.exe`,
+		filepath.Join(os.Getenv("LOCALAPPDATA"), `Google\Chrome\Application\chrome.exe`),
+		`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`,
+		`C:\Program Files\Microsoft\Edge\Application\msedge.exe`,
+	}
+	for _, p := range candidates {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
 }
 
 // setLogFile 根据配置创建日志文件（注意：不要在此持锁调用 appendLog，会死锁）
 func (a *GUIApp) setLogFile(cfg SnifferConfig) error {
-	path := fmt.Sprintf("capture_%s.log", time.Now().Format("20060102_150405"))
+	path, err := captureLogPath()
+	if err != nil {
+		return err
+	}
 	f, err := openLogFile(path)
 	if err != nil {
 		return err

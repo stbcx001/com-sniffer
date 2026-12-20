@@ -125,6 +125,12 @@
   .hint { font-size: 11px; color: var(--muted); line-height: 1.5; margin-top: 8px; }
   .logbox { font-family: Consolas, monospace; font-size: 11px; color: var(--muted); max-height: 90px; overflow: auto; background: var(--bg); border-radius: 6px; padding: 8px; margin-top: 8px; }
   .logbox div { margin-bottom: 2px; }
+  /* 操作按钮吸附在侧栏可视区底部：窗口再小也能看到“启动桥接” */
+  .action-bar {
+    position: sticky; bottom: -18px; z-index: 3;
+    background: var(--panel2); padding: 10px 0 2px; margin-top: 10px;
+    box-shadow: 0 -8px 14px rgba(0,0,0,.28); border-top: 1px solid var(--border);
+  }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb { background: #3a4754; border-radius: 5px; }
   ::-webkit-scrollbar-track { background: transparent; }
@@ -157,18 +163,18 @@
       </div>
       <label class="field"><span>工具连接的虚拟端（Up）</span>
         <select id="up"></select>
-        <input id="upCustom" class="port-custom" style="display:none;margin-top:4px" placeholder="手动输入，如 COM5">
+        <input id="upCustom" class="port-custom" style="display:none;margin-top:4px" placeholder="手动输入串口号">
       </label>
       <div id="downField">
         <label class="field"><span>连接设备的真实串口（Down）</span>
           <select id="down"></select>
-          <input id="downCustom" class="port-custom" style="display:none;margin-top:4px" placeholder="手动输入，如 COM3">
+          <input id="downCustom" class="port-custom" style="display:none;margin-top:4px" placeholder="手动输入串口号">
         </label>
       </div>
       <div id="tcpField" style="display:none">
         <div class="row">
-          <label class="field"><span>终端 IP</span><input id="tcpIp" value="127.0.0.1" placeholder="如 192.168.1.100"></label>
-          <label class="field"><span>端口</span><input id="tcpPort" type="number" value="4001" min="1" max="65535"></label>
+          <label class="field"><span>终端 IP</span><input id="tcpIp" value="192.169.36.128" placeholder="如 192.169.36.128"></label>
+          <label class="field"><span>端口</span><input id="tcpPort" type="number" value="2404" min="1" max="65535"></label>
         </div>
         <div class="hint">本机作为 TCP 客户端主动连接终端 IP:端口。</div>
       </div>
@@ -196,12 +202,14 @@
         </label>
       </div>
       <label class="field"><span>数据聚合时间 (ms)</span><input id="chunk" type="number" value="50" min="1"></label>
-      <div style="display:flex;gap:8px;margin-top:12px">
-        <button class="btn btn-success" id="btnStart" style="flex:2">▶ 启动桥接</button>
-        <button class="btn btn-danger" id="btnStop" style="flex:1" disabled>■ 停止</button>
-      </div>
-      <button class="btn btn-ghost btn-block btn-sm" id="btnPorts" style="margin-top:8px">检测可用串口</button>
       <div class="logbox" id="syslog"></div>
+      <div class="action-bar">
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-success" id="btnStart" style="flex:2">▶ 启动桥接</button>
+          <button class="btn btn-danger" id="btnStop" style="flex:1" disabled>■ 停止</button>
+        </div>
+        <button class="btn btn-ghost btn-block btn-sm" id="btnPorts" style="margin-top:8px">检测可用串口</button>
+      </div>
     </div>
   </aside>
 
@@ -366,8 +374,8 @@ function portValue(id) {
   return (sel || '').trim();
 }
 // 端口值的默认值（仅用于拓扑占位展示）
-function portUp() { return portValue('up') || 'COM5'; }
-function portDown() { return portValue('down') || 'COM3'; }
+function portUp() { return portValue('up') || '（未选择）'; }
+function portDown() { return portValue('down') || '（未选择）'; }
 
 function updateFlow() {
   const tcp = curMode() === 'tcp';
@@ -392,10 +400,10 @@ async function loadPorts() {
   try { ports = await api('/api/ports') || []; } catch(e) { log('串口检测失败: ' + e.message); }
   ['up', 'down'].forEach(id => {
     const sel = $(id);
-    const prev = sel.value || (id === 'up' ? 'COM5' : 'COM3');
-    let html = '';
+    const prev = sel.value || '';
+    let html = '<option value="">请选择串口…</option>';
     ports.forEach(p => { html += '<option value="' + esc(p) + '">' + esc(p) + '</option>'; });
-    if (!ports.some(p => p === prev)) html = '<option value="' + esc(prev) + '">' + esc(prev) + '</option>' + html;
+    if (prev && !ports.some(p => p === prev)) html += '<option value="' + esc(prev) + '">' + esc(prev) + '</option>';
     html += '<option value="__custom__">手动输入…</option>';
     sel.innerHTML = html;
     sel.value = prev;

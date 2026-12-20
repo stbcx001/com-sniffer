@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 
 	"go.bug.st/serial"
 )
@@ -96,7 +95,7 @@ func parseFlags() Options {
 	flag.IntVar(&opts.DataBits, "data", 8, "数据位 (5-8)")
 	flag.StringVar(&opts.StopBits, "stop", "1", "停止位 (1 / 1.5 / 2)")
 	flag.StringVar(&opts.Parity, "parity", "N", "校验位 (N/E/O/M/S)")
-	flag.StringVar(&opts.LogFile, "log", "", "日志文件路径（默认自动生成 capture_日期时间.log）")
+	flag.StringVar(&opts.LogFile, "log", "", "日志文件路径（默认自动生成 log/capture_日期时间.log）")
 	flag.BoolVar(&opts.NoLogFile, "nolog", false, "不写入日志文件")
 	flag.BoolVar(&opts.ShowHex, "hex", true, "显示 HEX 数据（默认开启，可用 -hex=false 关闭）")
 	flag.BoolVar(&opts.ShowASCII, "ascii", true, "显示 ASCII 数据（默认开启）")
@@ -128,7 +127,11 @@ func runCLI(opts Options) error {
 	if !opts.NoLogFile {
 		logPath := opts.LogFile
 		if logPath == "" {
-			logPath = fmt.Sprintf("capture_%s.log", time.Now().Format("20060102_150405"))
+			var err error
+			logPath, err = captureLogPath()
+			if err != nil {
+				return fmt.Errorf("无法创建日志目录: %w", err)
+			}
 		}
 		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 		if err != nil {

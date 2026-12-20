@@ -28,8 +28,8 @@ if errorlevel 1 (
 )
 
 echo.
-echo [2/2] 编译程序...
-"%GOROOT%\bin\go.exe" build -o comsniffer.exe .
+echo [2/2] 编译程序（GUI 子系统无黑框 + 嵌入图标 rsrc.syso）...
+"%GOROOT%\bin\go.exe" build -ldflags="-H=windowsgui" -o comsniffer.exe .
 if errorlevel 1 (
     echo [错误] 编译失败
     pause

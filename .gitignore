@@ -3,3 +3,8 @@
 *.a
 __pycache__/
 *.pyc
+
+# 运行时日志与测试输出
+log/
+*.log
+run_stdout.log
